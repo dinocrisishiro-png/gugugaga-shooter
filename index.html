@@ -54,14 +54,15 @@
     しっぽをちぎられ続けたググガガの、逆襲がはじまる。<br>
     画面下をドラッグして移動、しっぽ弾はオート連射！<br>
     上から来る敵を撃ち落とせ。<strong>赤は硬く・青は速く・白は超レア</strong>。<br>
-    連続撃墜でコンボ倍率アップ。60秒でハイスコアを目指せ！
+    連続撃墜でコンボ倍率アップ。<strong>2回当たるとゲームオーバー！</strong><br>
+    60秒でハイスコアを目指せ！
   </p>
   <button id="startBtn">スタート</button>
   <p id="bestLabel"></p>
 </div>
 
 <div id="endOverlay" class="overlay hidden">
-  <h1>タイムアップ！</h1>
+  <h1 id="endTitle">タイムアップ！</h1>
   <div class="score-big" id="finalScore">0</div>
   <p id="endBest"></p>
   <button id="retryBtn">もういちど</button>
@@ -92,8 +93,9 @@ resize();
 const BEST_KEY = "gugugaga-shooter-best";
 const GAME_TIME = 60;
 const AMMO_MAX = 8, FIRE_INTERVAL = 0.15, RELOAD_SEC = 1.0;
-const FINGER_OFFSET = 74;            // 指の少し上に自機を表示
+const FINGER_OFFSET = 64;            // 指の少し上に自機を表示
 const BULLET_SPEED = 660;
+const HP_MAX = 2;                    // 2回当たるとゲームオーバー
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -355,7 +357,7 @@ const game = {
   running: false, time: GAME_TIME, score: 0, combo: 0,
   best: Number(localStorage.getItem(BEST_KEY) || 0),
 };
-const player = { x: VIEW_W / 2, y: VIEW_H * 0.8, invince: 0 };
+const player = { x: VIEW_W / 2, y: VIEW_H * 0.8, invince: 0, hp: HP_MAX };
 const ctrl = { active: false, id: null };
 let ammo = AMMO_MAX, fireTimer = 0, reload = 0;
 let bullets = [], enemies = [], particles = [], rings = [], popups = [];
@@ -363,7 +365,7 @@ const spawner = { timer: 0 };
 
 function resetRun() {
   game.time = GAME_TIME; game.score = 0; game.combo = 0;
-  player.x = VIEW_W / 2; player.y = VIEW_H * 0.8; player.invince = 0;
+  player.x = VIEW_W / 2; player.y = VIEW_H * 0.8; player.invince = 0; player.hp = HP_MAX;
   ammo = AMMO_MAX; fireTimer = 0; reload = 0;
   bullets = []; enemies = []; particles = []; rings = []; popups = [];
   spawner.timer = 0.4;
@@ -424,11 +426,11 @@ function toLocal(e) {
 }
 canvas.addEventListener("pointerdown", (e) => {
   if (!game.running) return;
-  const p = toLocal(e);
-  if (p.y < VIEW_H * (2 / 3)) return;   // 下部1/3のみで操作開始
+  e.preventDefault();
+  // 感度重視：画面のどこをタッチしても即・自機が指へ追従（下部1/3限定を撤廃）
   ctrl.active = true; ctrl.id = e.pointerId;
-  canvas.setPointerCapture(e.pointerId);
-  moveTo(p);
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  moveTo(toLocal(e));
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!ctrl.active || e.pointerId !== ctrl.id) return;
@@ -473,12 +475,18 @@ function updateEnemy(e, dt) {
 }
 function hitPlayer() {
   if (player.invince > 0) return;
-  game.score = Math.max(0, game.score - 300);
+  player.hp--;
   game.combo = 0;
+  burst(player.x, player.y, "#ff8a7a", 24);
+  sfxHit();
+  if (player.hp <= 0) {                 // 2回目の被弾でゲームオーバー
+    popup(player.x, player.y - 60, "やられた！", "#ff6a8a");
+    endGame(true);
+    return;
+  }
+  game.score = Math.max(0, game.score - 300);
   player.invince = 1.0;
   popup(player.x, player.y - 60, "-300", "#ff6a8a");
-  burst(player.x, player.y, "#ff8a7a", 22);
-  sfxHit();
 }
 function destroyEnemy(e) {
   e.dead = true;
@@ -519,7 +527,7 @@ function updateEffects(dt) {
 }
 function update(dt) {
   game.time -= dt;
-  if (game.time <= 0) { game.time = 0; endGame(); return; }
+  if (game.time <= 0) { game.time = 0; endGame(false); return; }
   if (player.invince > 0) player.invince -= dt;
   updateShooting(dt);
 
@@ -654,6 +662,16 @@ function drawHUD() {
   ctx.textAlign = "center"; ctx.fillStyle = "rgba(234,241,255,0.6)"; ctx.font = "13px sans-serif";
   ctx.fillText(`ベスト: ${game.best}`, VIEW_W / 2, 26);
 }
+function drawHP() {
+  // 残りHP（2回当たるとゲームオーバー）を画面上部中央にハートで表示
+  const total = HP_MAX, gap = 24, startX = VIEW_W / 2 - (total - 1) * gap / 2, y = 50;
+  ctx.font = "18px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < total; i++) {
+    ctx.fillStyle = i < player.hp ? "#ff6a8a" : "rgba(255,106,138,0.25)";
+    ctx.fillText("♥", startX + i * gap, y);
+  }
+  ctx.textBaseline = "alphabetic";
+}
 
 // ===================== flow =====================
 const startOverlay = document.getElementById("startOverlay");
@@ -666,11 +684,12 @@ function startGame() {
   resumeAudio();
   startMusic();
 }
-function endGame() {
+function endGame(byDeath) {
   game.running = false;
   stopMusic();
   ctrl.active = false; ctrl.id = null;
   if (game.score > game.best) { game.best = game.score; localStorage.setItem(BEST_KEY, String(game.best)); }
+  document.getElementById("endTitle").textContent = byDeath ? "ゲームオーバー" : "タイムアップ！";
   document.getElementById("finalScore").textContent = game.score;
   document.getElementById("endBest").textContent = `ベストスコア: ${game.best}`;
   endOverlay.classList.remove("hidden");
@@ -692,7 +711,7 @@ function loop(now) {
   drawPlayer();
   drawEffects();
   drawLegend();
-  if (game.running) { drawAmmo(); drawHUD(); }
+  if (game.running) { drawAmmo(); drawHUD(); drawHP(); }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
