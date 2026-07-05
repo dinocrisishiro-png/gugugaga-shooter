@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>GuguGaga Strikes Back 🐧 ググガガの逆襲 | pypy420</title>
+<meta name="description" content="GuguGaga Strikes Back is a free vertical-scrolling gugugaga shooter game: dodge, auto-fire tail bullets and blast angular foes in a 60-second score attack. Play free in your browser, no install. ／ しっぽをちぎられ続けたググガガの逆襲。60秒スコアアタックの縦シューティング。">
+<link rel="canonical" href="https://dinocrisishiro-png.github.io/gugugaga-shooter/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="pypy420">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ja_JP">
+<meta property="og:title" content="GuguGaga Strikes Back 🐧 ググガガの逆襲">
+<meta property="og:description" content="A free vertical-scrolling gugugaga shooter game — auto-fire tail bullets and blast foes in a 60-second score attack. ／ しっぽをちぎられ続けたググガガの逆襲。">
+<meta property="og:url" content="https://dinocrisishiro-png.github.io/gugugaga-shooter/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #05080f; font-family: "Hiragino Maru Gothic ProN", "Yu Gothic", sans-serif; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #game { display: block; touch-action: none; background: #0a1226; box-shadow: 0 0 48px rgba(0,0,0,0.7); border-radius: 4px; }
+  .overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    background: rgba(4, 8, 18, 0.86); color: #eaf1ff; text-align: center; z-index: 10;
+  }
+  .overlay h1 { font-size: clamp(26px, 7vw, 46px); letter-spacing: 0.06em; }
+  .overlay h1 .en { display: block; font-size: 0.5em; color: #7fd0ff; letter-spacing: 0.14em; margin-bottom: 6px; }
+  .overlay p { font-size: clamp(13px, 3.4vw, 17px); line-height: 1.9; opacity: 0.92; padding: 0 24px; }
+  .overlay .score-big { font-size: clamp(40px, 12vw, 76px); font-weight: bold; color: #ffd76a; }
+  .overlay button {
+    font-family: inherit; font-size: clamp(18px, 4.4vw, 24px); font-weight: bold;
+    padding: 14px 48px; border: none; border-radius: 999px; cursor: pointer;
+    background: #ffd76a; color: #4a2f00; box-shadow: 0 4px 0 #b8933a;
+  }
+  .overlay button:active { transform: translateY(3px); box-shadow: 0 1px 0 #b8933a; }
+  .hidden { display: none !important; }
+  #muteBtn {
+    position: fixed; right: 12px; bottom: 12px; z-index: 20;
+    width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%;
+    background: rgba(255, 215, 106, 0.92); color: #4a2f00; font-size: 20px;
+    line-height: 44px; text-align: center; cursor: pointer; box-shadow: 0 3px 0 #b8933a;
+  }
+  #muteBtn:active { transform: translateY(2px); box-shadow: 0 1px 0 #b8933a; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game"></canvas></div>
+<button id="muteBtn" type="button" aria-label="サウンドのオン/オフ">🔊</button>
+
+<div id="startOverlay" class="overlay">
+  <h1><span class="en">GuguGaga Strikes Back</span>ググガガの逆襲</h1>
+  <p>
+    しっぽをちぎられ続けたググガガの、逆襲がはじまる。<br>
+    画面下をドラッグして移動、しっぽ弾はオート連射！<br>
+    上から来る敵を撃ち落とせ。<strong>赤は硬く・青は速く・白は超レア</strong>。<br>
+    連続撃墜でコンボ倍率アップ。60秒でハイスコアを目指せ！
+  </p>
+  <button id="startBtn">スタート</button>
+  <p id="bestLabel"></p>
+</div>
+
+<div id="endOverlay" class="overlay hidden">
+  <h1>タイムアップ！</h1>
+  <div class="score-big" id="finalScore">0</div>
+  <p id="endBest"></p>
+  <button id="retryBtn">もういちど</button>
+</div>
+
+<script>
+"use strict";
+
+// ===================== setup / layout =====================
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const VIEW_W = 540, VIEW_H = 960;   // 論理解像度（9:16固定）
+let DPR = 1;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+  const dispW = Math.round(VIEW_W * scale), dispH = Math.round(VIEW_H * scale);
+  canvas.style.width = dispW + "px";
+  canvas.style.height = dispH + "px";
+  canvas.width = Math.round(VIEW_W * DPR);
+  canvas.height = Math.round(VIEW_H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+const BEST_KEY = "gugugaga-shooter-best";
+const GAME_TIME = 60;
+const AMMO_MAX = 8, FIRE_INTERVAL = 0.15, RELOAD_SEC = 1.0;
+const FINGER_OFFSET = 74;            // 指の少し上に自機を表示
+const BULLET_SPEED = 660;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist = (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1);
+
+// ===================== color variants =====================
+// rate:出現率 / points:点数 / hp:耐久 / speedMul:速度倍率 / tint:色変換設定 / crosser:白の横断
+const VARIANTS = {
+  black: { key: "black", name: "黒", rate: 0.60, points: 100,  hp: 1, tint: null,                          ui: "#8aa0b8" },
+  red:   { key: "red",   name: "赤", rate: 0.25, points: 300,  hp: 3, tint: { color: "#ff3b2f", alpha: 0.85 }, ui: "#ff5a4d" },
+  blue:  { key: "blue",  name: "青", rate: 0.12, points: 500,  hp: 1, speedMul: 2, tint: { color: "#3f86ff", alpha: 0.85 }, ui: "#4d8cff" },
+  white: { key: "white", name: "白", rate: 0.03, points: 2000, hp: 1, crosser: true, tint: { color: "#ffffff", alpha: 0.92 }, ui: "#ffffff" },
+};
+function pickVariant() {
+  let r = Math.random();
+  for (const v of Object.values(VARIANTS)) { r -= v.rate; if (r < 0) return v; }
+  return VARIANTS.black;
+}
+
+// ===================== color-conversion pipeline (shippo-chigiri より移植) =====================
+// screen合成で明度を持ち上げつつ着色し、元画像のアルファでマスクし直す。
+// 毎フレームのfilter適用を避けるため起動時に一度だけ生成する（スマホ性能優先）。
+// 画像・Canvasの両対応（naturalWidth || width）。
+function tintImage(img, color, alpha) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = "screen";
+  g.globalAlpha = alpha;
+  g.fillStyle = color;
+  g.fillRect(0, 0, w, h);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(img, 0, 0);
+  return c;
+}
+
+// 敵の基本スプライト（いかつい角形キャラ）をCanvas図形で1枚生成し、色階級ごとに色変換
+const ENEMY_BASE_SIZE = 64;
+function makeBaseEnemy() {
+  const c = document.createElement("canvas");
+  c.width = c.height = ENEMY_BASE_SIZE;
+  const g = c.getContext("2d");
+  g.translate(ENEMY_BASE_SIZE / 2, ENEMY_BASE_SIZE / 2);
+  // ダーク基調（黒階級はこのまま、他階級はscreen着色で明度が上がる）
+  const pts = [[0,26],[19,12],[30,-4],[15,-9],[22,-26],[7,-13],[0,-30],[-7,-13],[-22,-26],[-15,-9],[-30,-4],[-19,12]];
+  g.beginPath();
+  g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+  g.closePath();
+  g.fillStyle = "#33465c";
+  g.fill();
+  g.lineJoin = "round";
+  g.strokeStyle = "#101a26";
+  g.lineWidth = 3;
+  g.stroke();
+  // 明るいリム（黒階級でも視認できるように）
+  g.strokeStyle = "rgba(150,190,225,0.5)";
+  g.lineWidth = 1.5;
+  g.stroke();
+  // コア（にらむ目）
+  g.beginPath(); g.arc(0, -2, 6, 0, Math.PI * 2);
+  g.fillStyle = "#cfe8ff"; g.fill();
+  g.beginPath(); g.arc(0, -2, 2.6, 0, Math.PI * 2);
+  g.fillStyle = "#12324a"; g.fill();
+  return c;
+}
+const enemyTex = {};
+function buildEnemySprites() {
+  const base = makeBaseEnemy();
+  for (const v of Object.values(VARIANTS)) {
+    enemyTex[v.key] = v.tint ? tintImage(base, v.tint.color, v.tint.alpha) : base;
+  }
+}
+buildEnemySprites();
+
+// ===================== player / bullet sprites (async load + shape fallback) =====================
+const SPRITE_DEFS = {
+  idle: { src: "assets/gugugaga_idle.png" },
+  tail: { src: "assets/tail.png" },
+};
+const sprites = {};
+let spritesReady = false;
+{
+  let pending = Object.keys(SPRITE_DEFS).length;
+  let failed = false;
+  for (const [key, def] of Object.entries(SPRITE_DEFS)) {
+    const img = new Image();
+    img.onload = () => { if (--pending === 0 && !failed) spritesReady = true; };
+    img.onerror = () => { failed = true; console.warn(`sprite load failed: ${def.src} — 図形描画にフォールバック`); };
+    img.src = def.src;
+    sprites[key] = img;
+  }
+}
+const PLAYER_H = 88;
+const BULLET_W = 34, BULLET_H = 22;
+
+// ===================== audio (shippo-chigiri のWebAudio実装＋iOS復帰処理を移植) =====================
+const AUDIO_KEY = "gugugaga-shooter-sound";
+const audio = {
+  ctx: null, master: null, musicGain: null, sfxGain: null,
+  enabled: localStorage.getItem(AUDIO_KEY) !== "off",
+  musicTimer: null,
+  needsRebuild: false,
+};
+function initAudio() {
+  if (audio.ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  audio.ctx = new AC();
+  audio.master = audio.ctx.createGain();
+  audio.master.gain.value = audio.enabled ? 1 : 0;   // ミュート状態(localStorage)を復元
+  audio.master.connect(audio.ctx.destination);
+  audio.musicGain = audio.ctx.createGain();
+  audio.musicGain.gain.value = 0.28;
+  audio.musicGain.connect(audio.master);
+  audio.sfxGain = audio.ctx.createGain();
+  audio.sfxGain.gain.value = 0.5;
+  audio.sfxGain.connect(audio.master);
+  audio.needsRebuild = false;
+  // iOS Safari は画面収録/通話/他アプリ音などの割り込みで state が "interrupted" になる
+  audio.ctx.onstatechange = () => {
+    if (!audio.ctx) return;
+    const st = audio.ctx.state;
+    if (st === "interrupted") { audio.needsRebuild = true; }
+    else if (st === "suspended") { audio.ctx.resume().catch(() => { audio.needsRebuild = true; }); }
+  };
+}
+function resumeAudio() {           // ユーザー操作(ジェスチャ)時
+  if (!audio.ctx) initAudio();
+  if (audio.needsRebuild) { rebuildAudio(); return; }
+  if (audio.ctx && (audio.ctx.state === "suspended" || audio.ctx.state === "interrupted")) {
+    audio.ctx.resume().catch(() => { audio.needsRebuild = true; });
+  }
+}
+function recoverAudio() {           // 可視化/フォーカス復帰（生成はpointerdownに任せる）
+  if (!audio.ctx || audio.needsRebuild) return;
+  if (audio.ctx.state === "suspended" || audio.ctx.state === "interrupted") {
+    audio.ctx.resume().catch(() => { audio.needsRebuild = true; });
+  }
+}
+function rebuildAudio() {           // interrupted後の再生破損対策：破棄→再生成
+  const wasPlaying = !!audio.musicTimer;
+  stopMusic();
+  if (audio.ctx) { try { audio.ctx.close(); } catch (e) {} }
+  audio.ctx = null; audio.master = null; audio.musicGain = null; audio.sfxGain = null;
+  audio.needsRebuild = false;
+  initAudio();
+  if (audio.ctx && audio.ctx.state !== "running") audio.ctx.resume().catch(() => {});
+  if (wasPlaying && game.running) startMusic();
+}
+document.addEventListener("pointerdown", resumeAudio, true);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) recoverAudio(); });
+window.addEventListener("focus", recoverAudio);
+
+const midiFreq = (n) => 440 * Math.pow(2, (n - 69) / 12);
+function playTone(freq, when, dur, type, peak, target) {
+  const o = audio.ctx.createOscillator();
+  const g = audio.ctx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.linearRampToValueAtTime(peak, when + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  o.connect(g); g.connect(target || audio.sfxGain);
+  o.start(when); o.stop(when + dur + 0.05);
+}
+function noiseBurst(when, dur, peak, hp) {
+  const len = Math.floor(audio.ctx.sampleRate * dur);
+  const buf = audio.ctx.createBuffer(1, len, audio.ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+  const nb = audio.ctx.createBufferSource(); nb.buffer = buf;
+  const f = audio.ctx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = hp || 500;
+  const g = audio.ctx.createGain();
+  g.gain.setValueAtTime(peak, when);
+  g.gain.exponentialRampToValueAtTime(0.0008, when + dur);
+  nb.connect(f); f.connect(g); g.connect(audio.sfxGain);
+  nb.start(when); nb.stop(when + dur + 0.02);
+}
+// BGM：ゆるく駆動するペンタトニックのループ
+const MUSIC = {
+  bpm: 128,
+  melody: [76, 79, 81, 79, 72, 76, 79, 76, 74, 77, 81, 77, 72, 74, 76, 74],
+  bass:   [45, 45, 41, 43],
+};
+let musicStep = 0, musicNextTime = 0;
+function scheduleMusic() {
+  if (!audio.ctx) return;
+  const stepDur = 60 / MUSIC.bpm / 2;
+  while (musicNextTime < audio.ctx.currentTime + 0.25) {
+    const s = musicStep % 16;
+    const m = MUSIC.melody[s];
+    if (m !== null) playTone(midiFreq(m), musicNextTime, stepDur * 0.85, "triangle", 0.18, audio.musicGain);
+    if (s % 2 === 0) playTone(midiFreq(MUSIC.bass[Math.floor(s / 4)]), musicNextTime, stepDur * 1.6, "sine", 0.26, audio.musicGain);
+    if (s % 4 === 0) playTone(64, musicNextTime, 0.1, "sine", 0.5, audio.musicGain);
+    musicNextTime += stepDur;
+    musicStep++;
+  }
+}
+function startMusic() {
+  if (!audio.ctx || audio.musicTimer) return;
+  musicStep = 0; musicNextTime = audio.ctx.currentTime + 0.1;
+  audio.musicTimer = setInterval(scheduleMusic, 60);
+}
+function stopMusic() {
+  if (audio.musicTimer) { clearInterval(audio.musicTimer); audio.musicTimer = null; }
+}
+// 効果音：発射 / 撃破 / 白撃破の特別音 / 被弾
+function sfxShoot() {
+  if (!audio.ctx || !audio.enabled) return;
+  const t = audio.ctx.currentTime + 0.001;
+  const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+  o.type = "square"; o.frequency.setValueAtTime(760, t); o.frequency.exponentialRampToValueAtTime(430, t + 0.07);
+  g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0006, t + 0.09);
+  o.connect(g); g.connect(audio.sfxGain); o.start(t); o.stop(t + 0.1);
+}
+function sfxDestroy() {
+  if (!audio.ctx || !audio.enabled) return;
+  const t = audio.ctx.currentTime + 0.001;
+  noiseBurst(t, 0.16, 0.35, 700);
+  const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+  o.type = "triangle"; o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(120, t + 0.16);
+  g.gain.setValueAtTime(0.32, t); g.gain.exponentialRampToValueAtTime(0.0006, t + 0.2);
+  o.connect(g); g.connect(audio.sfxGain); o.start(t); o.stop(t + 0.22);
+}
+function sfxWhite() {
+  if (!audio.ctx || !audio.enabled) return;
+  const t = audio.ctx.currentTime + 0.001;
+  const notes = [84, 88, 91, 96]; // 明るいアルペジオ
+  notes.forEach((n, k) => playTone(midiFreq(n), t + k * 0.05, 0.22, "triangle", 0.26, audio.sfxGain));
+  noiseBurst(t, 0.25, 0.18, 3000);
+}
+function sfxHit() {
+  if (!audio.ctx || !audio.enabled) return;
+  const t = audio.ctx.currentTime + 0.001;
+  const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+  o.type = "sawtooth"; o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.25);
+  g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.0006, t + 0.28);
+  o.connect(g); g.connect(audio.sfxGain); o.start(t); o.stop(t + 0.3);
+  noiseBurst(t, 0.12, 0.2, 300);
+}
+function setSound(on) {
+  audio.enabled = on;
+  localStorage.setItem(AUDIO_KEY, on ? "on" : "off");
+  if (audio.master) audio.master.gain.value = on ? 1 : 0;
+  const btn = document.getElementById("muteBtn");
+  if (btn) btn.textContent = on ? "🔊" : "🔇";
+}
+{
+  const muteBtn = document.getElementById("muteBtn");
+  muteBtn.textContent = audio.enabled ? "🔊" : "🔇";
+  muteBtn.addEventListener("click", () => { resumeAudio(); setSound(!audio.enabled); });
+}
+
+// ===================== game state =====================
+const game = {
+  running: false, time: GAME_TIME, score: 0, combo: 0,
+  best: Number(localStorage.getItem(BEST_KEY) || 0),
+};
+const player = { x: VIEW_W / 2, y: VIEW_H * 0.8, invince: 0 };
+const ctrl = { active: false, id: null };
+let ammo = AMMO_MAX, fireTimer = 0, reload = 0;
+let bullets = [], enemies = [], particles = [], rings = [], popups = [];
+const spawner = { timer: 0 };
+
+function resetRun() {
+  game.time = GAME_TIME; game.score = 0; game.combo = 0;
+  player.x = VIEW_W / 2; player.y = VIEW_H * 0.8; player.invince = 0;
+  ammo = AMMO_MAX; fireTimer = 0; reload = 0;
+  bullets = []; enemies = []; particles = []; rings = []; popups = [];
+  spawner.timer = 0.4;
+}
+
+// ===================== effects =====================
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(60, 300);
+    particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.4, 0.9), r: rand(2, 5), color });
+  }
+}
+function sparkle(x, y) {
+  rings.push({ x, y, life: 0.6, max: 0.6 });
+  for (let i = 0; i < 20; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(50, 220);
+    particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.4, 0.8), r: rand(1.5, 3.5), color: Math.random() < 0.5 ? "#ffffff" : "#fff3b0" });
+  }
+}
+function popup(x, y, text, color) { popups.push({ x, y, text, color, life: 1 }); }
+
+// ===================== spawning enemies =====================
+function spawnEnemy() {
+  const v = pickVariant();
+  const e = { v, hp: v.hp, r: 26, dead: false };
+  if (v.crosser) {
+    // 白：画面上部を約4秒で横切る
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    e.y = rand(90, 170);
+    e.x = dir > 0 ? -40 : VIEW_W + 40;
+    e.vx = dir * (VIEW_W + 80) / 4;   // 約4秒で横断
+    e.vy = 0;
+    e.bob = rand(0, Math.PI * 2);
+    e.pattern = "cross";
+    sparkle(e.x < 0 ? 40 : VIEW_W - 40, e.y);
+  } else {
+    e.x = rand(46, VIEW_W - 46);
+    e.baseX = e.x;
+    e.y = -40;
+    const base = 140 * (v.speedMul || 1);
+    e.vy = base;
+    e.pattern = Math.random() < 0.5 ? "straight" : "sine";
+    e.amp = rand(40, 90);
+    e.freq = rand(0.010, 0.018);
+    e.phase = rand(0, Math.PI * 2);
+  }
+  enemies.push(e);
+}
+function scheduleSpawn() { spawner.timer = rand(0.45, 0.9); }
+
+// ===================== input (Pointer Events統一) =====================
+function toLocal(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / r.width * VIEW_W,
+    y: (e.clientY - r.top) / r.height * VIEW_H,
+  };
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (!game.running) return;
+  const p = toLocal(e);
+  if (p.y < VIEW_H * (2 / 3)) return;   // 下部1/3のみで操作開始
+  ctrl.active = true; ctrl.id = e.pointerId;
+  canvas.setPointerCapture(e.pointerId);
+  moveTo(p);
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!ctrl.active || e.pointerId !== ctrl.id) return;
+  moveTo(toLocal(e));
+});
+function releasePointer(e) {
+  if (e.pointerId !== ctrl.id) return;
+  ctrl.active = false; ctrl.id = null;
+}
+canvas.addEventListener("pointerup", releasePointer);
+canvas.addEventListener("pointercancel", releasePointer);
+function moveTo(p) {
+  player.x = clamp(p.x, 34, VIEW_W - 34);
+  player.y = clamp(p.y - FINGER_OFFSET, VIEW_H * 0.42, VIEW_H - 46); // 指の少し上
+}
+
+// ===================== update =====================
+function updateShooting(dt) {
+  fireTimer -= dt;
+  if (reload > 0) {
+    reload -= dt;
+    if (reload <= 0) { ammo = AMMO_MAX; }
+    return;
+  }
+  if (fireTimer <= 0 && ammo > 0) {
+    bullets.push({ x: player.x, y: player.y - PLAYER_H * 0.42, vy: -BULLET_SPEED });
+    ammo--; fireTimer = FIRE_INTERVAL;
+    sfxShoot();
+    if (ammo === 0) reload = RELOAD_SEC;   // しっぽ再生中…
+  }
+}
+function updateEnemy(e, dt) {
+  if (e.pattern === "cross") {
+    e.x += e.vx * dt;
+    e.y += Math.sin((e.bob += dt * 3)) * 0.6;
+    if (e.x < -60 || e.x > VIEW_W + 60) e.dead = true;  // 横切って退場（コンボは維持）
+    return;
+  }
+  e.y += e.vy * dt;
+  if (e.pattern === "sine") e.x = e.baseX + Math.sin(e.y * e.freq + e.phase) * e.amp;
+  if (e.y > VIEW_H + 34) { e.dead = true; game.combo = 0; }  // 画面下到達でコンボリセット
+}
+function hitPlayer() {
+  if (player.invince > 0) return;
+  game.score = Math.max(0, game.score - 300);
+  game.combo = 0;
+  player.invince = 1.0;
+  popup(player.x, player.y - 60, "-300", "#ff6a8a");
+  burst(player.x, player.y, "#ff8a7a", 22);
+  sfxHit();
+}
+function destroyEnemy(e) {
+  e.dead = true;
+  game.combo++;
+  const pts = e.v.points * game.combo;
+  game.score += pts;
+  popup(e.x, e.y - 18, `+${pts}` + (game.combo > 1 ? ` x${game.combo}` : ""), e.v.ui === "#ffffff" ? "#ffffff" : "#ffd76a");
+  if (e.v.key === "white") { sfxWhite(); sparkle(e.x, e.y); burst(e.x, e.y, "#ffffff", 30); }
+  else { sfxDestroy(); burst(e.x, e.y, e.v.ui, 18); }
+}
+function updateCollisions() {
+  for (const b of bullets) {
+    if (b.dead) continue;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      if (dist(b.x, b.y, e.x, e.y) < e.r + 12) {
+        b.dead = true;
+        e.hp--;
+        if (e.hp <= 0) destroyEnemy(e);
+        else burst(b.x, b.y, "#cfe8ff", 5);
+        break;
+      }
+    }
+  }
+  if (player.invince <= 0) {
+    for (const e of enemies) {
+      if (e.dead) continue;
+      if (dist(player.x, player.y, e.x, e.y) < e.r + 20) { hitPlayer(); e.dead = true; break; }
+    }
+  }
+}
+function updateEffects(dt) {
+  particles = particles.filter((p) => {
+    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt; return p.life > 0;
+  });
+  popups = popups.filter((p) => { p.life -= dt * 0.9; p.y -= 44 * dt; return p.life > 0; });
+  rings = rings.filter((r) => { r.life -= dt; return r.life > 0; });
+}
+function update(dt) {
+  game.time -= dt;
+  if (game.time <= 0) { game.time = 0; endGame(); return; }
+  if (player.invince > 0) player.invince -= dt;
+  updateShooting(dt);
+
+  spawner.timer -= dt;
+  if (spawner.timer <= 0) { spawnEnemy(); scheduleSpawn(); }
+
+  bullets.forEach((b) => { b.y += b.vy * dt; if (b.y < -30) b.dead = true; });
+  enemies.forEach((e) => updateEnemy(e, dt));
+  updateCollisions();
+  bullets = bullets.filter((b) => !b.dead);
+  enemies = enemies.filter((e) => !e.dead);
+}
+
+// ===================== draw =====================
+let starT = 0;
+function drawBackground(dt) {
+  const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+  g.addColorStop(0, "#0a1428"); g.addColorStop(1, "#070c18");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  // スクロールする星
+  starT += dt * 90;
+  ctx.fillStyle = "rgba(180,210,255,0.5)";
+  for (let i = 0; i < 40; i++) {
+    const sx = (i * 137.5) % VIEW_W;
+    const sy = ((i * 211.3 + starT) % (VIEW_H + 20)) - 10;
+    const s = (i % 3) ? 1 : 2;
+    ctx.fillRect(sx, sy, s, s);
+  }
+}
+function drawPlayer() {
+  const blink = player.invince > 0 && Math.floor(player.invince * 12) % 2 === 0;
+  ctx.globalAlpha = blink ? 0.35 : 1;
+  if (spritesReady) {
+    const img = sprites.idle;
+    const h = PLAYER_H, w = h * img.naturalWidth / img.naturalHeight;
+    ctx.drawImage(img, player.x - w / 2, player.y - h / 2, w, h);
+  } else {
+    ctx.fillStyle = "#2c3e50";
+    ctx.beginPath(); ctx.ellipse(player.x, player.y, 22, 30, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#f4f9fd";
+    ctx.beginPath(); ctx.ellipse(player.x, player.y + 4, 12, 18, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawBullets() {
+  for (const b of bullets) {
+    if (spritesReady) {
+      const img = sprites.tail;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(-Math.PI / 2);  // 先端を上へ
+      ctx.drawImage(img, -BULLET_W / 2, -BULLET_H / 2, BULLET_W, BULLET_H);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#ffd76a";
+      ctx.beginPath(); ctx.ellipse(b.x, b.y, 5, 11, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+function drawEnemies() {
+  for (const e of enemies) {
+    const tex = enemyTex[e.v.key];
+    const s = e.r * 2.1;
+    ctx.drawImage(tex, e.x - s / 2, e.y - s / 2, s, s);
+    if (e.v.key === "red" && e.hp < e.v.hp) {  // 硬い赤の残HP表示
+      ctx.fillStyle = "rgba(255,120,110,0.9)";
+      for (let i = 0; i < e.hp; i++) ctx.fillRect(e.x - 9 + i * 8, e.y + e.r - 2, 5, 3);
+    }
+  }
+}
+function drawEffects() {
+  for (const r of rings) {
+    const t = 1 - r.life / r.max;
+    ctx.globalAlpha = clamp(r.life / r.max, 0, 1);
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3 * (1 - t) + 1;
+    ctx.beginPath(); ctx.arc(r.x, r.y, 12 + t * 70, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(p.life, 0, 1);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "center";
+  for (const p of popups) {
+    ctx.globalAlpha = clamp(p.life, 0, 1);
+    ctx.fillStyle = p.color; ctx.font = "bold 22px sans-serif";
+    ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+function drawAmmo() {
+  const cy = VIEW_H - 42;
+  if (reload > 0) {
+    ctx.fillStyle = "#ffb45e"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("しっぽ再生中…", VIEW_W / 2, cy + 5);
+  } else {
+    const total = AMMO_MAX, gap = 15, startX = VIEW_W / 2 - (total - 1) * gap / 2;
+    for (let i = 0; i < total; i++) {
+      ctx.beginPath(); ctx.arc(startX + i * gap, cy, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = i < ammo ? "#ffd76a" : "rgba(255,215,106,0.22)"; ctx.fill();
+    }
+  }
+}
+function drawLegend() {
+  const items = [VARIANTS.black, VARIANTS.red, VARIANTS.blue, VARIANTS.white];
+  const y = VIEW_H - 14;
+  let x = 12;
+  ctx.font = "bold 11px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  for (const v of items) {
+    ctx.fillStyle = v.ui;
+    ctx.beginPath(); ctx.arc(x + 4, y, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(234,241,255,0.72)";
+    const label = `${v.name}${v.points}`;
+    ctx.fillText(label, x + 12, y + 1);
+    x += 12 + ctx.measureText(label).width + 10;
+  }
+  ctx.textBaseline = "alphabetic";
+}
+function drawHUD() {
+  ctx.fillStyle = "#eaf1ff"; ctx.font = "bold 22px sans-serif"; ctx.textAlign = "left";
+  ctx.fillText(`スコア: ${game.score}`, 12, 30);
+  if (game.combo > 1) {
+    ctx.fillStyle = "#ffd76a"; ctx.font = "bold 16px sans-serif";
+    ctx.fillText(`コンボ x${game.combo}`, 12, 52);
+  }
+  ctx.textAlign = "right";
+  const t = Math.ceil(game.time);
+  ctx.fillStyle = t <= 10 ? "#ff6a8a" : "#eaf1ff"; ctx.font = "bold 22px sans-serif";
+  ctx.fillText(`のこり ${t}`, VIEW_W - 12, 30);
+  ctx.textAlign = "center"; ctx.fillStyle = "rgba(234,241,255,0.6)"; ctx.font = "13px sans-serif";
+  ctx.fillText(`ベスト: ${game.best}`, VIEW_W / 2, 26);
+}
+
+// ===================== flow =====================
+const startOverlay = document.getElementById("startOverlay");
+const endOverlay = document.getElementById("endOverlay");
+function startGame() {
+  resetRun();
+  game.running = true;
+  startOverlay.classList.add("hidden");
+  endOverlay.classList.add("hidden");
+  resumeAudio();
+  startMusic();
+}
+function endGame() {
+  game.running = false;
+  stopMusic();
+  ctrl.active = false; ctrl.id = null;
+  if (game.score > game.best) { game.best = game.score; localStorage.setItem(BEST_KEY, String(game.best)); }
+  document.getElementById("finalScore").textContent = game.score;
+  document.getElementById("endBest").textContent = `ベストスコア: ${game.best}`;
+  endOverlay.classList.remove("hidden");
+}
+document.getElementById("startBtn").addEventListener("click", startGame);
+document.getElementById("retryBtn").addEventListener("click", startGame);
+document.getElementById("bestLabel").textContent = game.best > 0 ? `ベストスコア: ${game.best}` : "";
+
+// ===================== main loop =====================
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  drawBackground(dt);
+  if (game.running) update(dt);
+  updateEffects(dt);
+  drawBullets();
+  drawEnemies();
+  drawPlayer();
+  drawEffects();
+  drawLegend();
+  if (game.running) { drawAmmo(); drawHUD(); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
